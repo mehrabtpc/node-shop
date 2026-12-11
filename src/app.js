@@ -21,6 +21,9 @@ import productCategoryRoutes from "./routes/admin/productCategory.routes.js";
 import adminProductRoutes from "./routes/admin/product.routes.js";
 import adminBannerRoutes from "./routes/admin/banner.routes.js";
 import adminStoryRoutes from "./routes/admin/story.routes.js";
+import adminOrderRoutes from "./routes/admin/order.routes.js";
+import adminCouponRoutes from "./routes/admin/coupon.routes.js";
+import paymentRoutes from "./routes/payment.routes.js";
 
 const app = express();
 
@@ -49,6 +52,9 @@ app.use("/api/admin/product-categories", productCategoryRoutes);
 app.use("/api/admin/products", adminProductRoutes);
 app.use("/api/admin/banners", adminBannerRoutes);
 app.use("/api/admin/stories", adminStoryRoutes);
+app.use("/api/admin/orders", adminOrderRoutes);
+app.use("/api/admin/coupons", adminCouponRoutes);
+app.use("/api/payments", paymentRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const toLatinDigits = (s) =>
+export const toLatinDigits = (s) =>
   s.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 
 export const normalizePhone = (value) => {

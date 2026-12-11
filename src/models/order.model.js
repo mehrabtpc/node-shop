@@ -1,15 +1,13 @@
 import mongoose from "mongoose";
 import orderItemSchema from "./orderItem.model.js";
 
+export const ORDER_STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"];
+
 const orderSchema = new mongoose.Schema(
   {
-    user: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
-    },
-
-    items: [orderItemSchema],
+    orderNumber: { type: String, required: true, unique: true },
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    items: { type: [orderItemSchema], validate: (v) => v.length > 0 },
 
     shippingAddress: {
       address: { type: String, required: true },
@@ -18,48 +16,36 @@ const orderSchema = new mongoose.Schema(
       phone: { type: String, required: true },
     },
 
-    paymentMethod: {
-      type: String,
-      required: true,
-      enum: ["online", "cash"],
-      default: "online",
-    },
+    paymentMethod: { type: String, required: true, enum: ["online", "cash"] },
 
-    taxPrice: {
-      type: Number,
-      default: 0.0,
-    },
+    itemsPrice: { type: Number, required: true, min: 0 },
+    discountPrice: { type: Number, default: 0, min: 0 },
+    couponCode: { type: String },
+    coupon: { type: mongoose.Schema.Types.ObjectId, ref: "Coupon" },
+    shippingPrice: { type: Number, default: 0, min: 0 },
+    taxPrice: { type: Number, default: 0, min: 0 },
+    totalPrice: { type: Number, required: true, min: 0 },
 
-    shippingPrice: {
-      type: Number,
-      default: 0.0,
-    },
+    isPaid: { type: Boolean, default: false },
+    paidAt: { type: Date },
 
-    totalPrice: {
-      type: Number,
-      required: true,
-      default: 0.0,
-    },
+    // pending    = online order waiting for payment (stock is reserved until expiresAt)
+    // processing = paid online order, or confirmed cash-on-delivery order
+    status: { type: String, enum: ORDER_STATUSES, default: "pending", index: true },
+    expiresAt: { type: Date },
 
-    isPaid: {
-      type: Boolean,
-      default: false,
-    },
-
-    paidAt: {
-      type: Date,
-    },
-
-    status: {
-      type: String,
-      enum: ["pending", "processing", "shipped", "delivered", "cancelled"],
-      default: "pending",
-    },
+    stockRestored: { type: Boolean, default: false },
+    refundRequired: { type: Boolean, default: false },
+    cancelledAt: { type: Date },
+    cancelReason: { type: String },
+    shippedAt: { type: Date },
+    deliveredAt: { type: Date },
   },
-  {
-    timestamps: true,
-  }
+  { timestamps: true }
 );
 
-const Order = mongoose.model("Order", orderSchema);
+orderSchema.index({ status: 1, expiresAt: 1 });
+orderSchema.index({ user: 1, createdAt: -1 });
+
+const Order = mongoose.models.Order || mongoose.model("Order", orderSchema);
 export default Order;

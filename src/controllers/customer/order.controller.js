@@ -1,96 +1,56 @@
 import Order from "../../models/order.model.js";
-import Cart from "../../models/cart.model.js";
+import Invoice from "../../models/invoice.model.js";
+import Payment from "../../models/payment.model.js";
+import AppError from "../../utils/AppError.js";
+import asyncHandler from "../../utils/asyncHandler.js";
+import { sendSuccess } from "../../utils/response.js";
+import { parsePagination } from "../../utils/helpers.js";
+import * as orders from "../../services/order.service.js";
+import { startPayment } from "../../services/payment.service.js";
 
-export const createOrder = async (req, res) => {
-  try {
-    const cart = await Cart.findOne({ user: req.user._id }).populate("items.product");
+export const quoteOrder = asyncHandler(async (req, res) => {
+  const { lines, problems, totals, couponCode } = await orders.quote(req.user, req.body);
+  sendSuccess(res, { data: { items: lines, problems, totals, couponCode, canCheckout: lines.length > 0 && problems.length === 0 } });
+});
 
-    if (!cart || cart.items.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: "سبد خرید خالی است"
-      });
-    }
+export const createOrder = asyncHandler(async (req, res) => {
+  const { order, invoice } = await orders.createOrder(req.user, req.body);
+  sendSuccess(res, {
+    status: 201,
+    message: "سفارش با موفقیت ثبت شد",
+    data: { order, invoice, nextAction: order.paymentMethod === "online" ? "pay" : null },
+  });
+});
 
-    const orderItems = cart.items.map((item) => ({
-      product: item.product._id,
-      name: item.product.name,
-      quantity: item.quantity,
-      price: item.price,
-      image: item.product.main_image
-    }));
+export const getMyOrders = asyncHandler(async (req, res) => {
+  const { page, limit, skip } = parsePagination(req.query);
+  const filter = { user: req.user._id };
+  if (typeof req.query.status === "string") filter.status = req.query.status;
 
-    const totalPrice = cart.items.reduce((sum, item) => {
-      return sum + item.price * item.quantity;
-    }, 0);
+  const [total, data] = await Promise.all([
+    Order.countDocuments(filter),
+    Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+  ]);
+  res.json({ success: true, data, meta: { total, page, limit, pages: Math.ceil(total / limit) } });
+});
 
-    const order = await Order.create({
-      user: req.user._id,
-      items: orderItems,
-      total_price: totalPrice,
-      shipping_address: req.body.shipping_address,
-      payment_method: req.body.payment_method,
-      status: "pending"
-    });
+export const getMyOrderById = asyncHandler(async (req, res) => {
+  const order = await Order.findOne({ _id: req.params.id, user: req.user._id });
+  if (!order) throw new AppError("سفارش پیدا نشد", 404);
 
-    cart.items = [];
-    cart.total_price = 0;
-    await cart.save();
+  const [invoice, payments] = await Promise.all([
+    Invoice.findOne({ order: order._id }),
+    Payment.find({ order: order._id }).sort({ createdAt: -1 }).select("method status amount refId paidAt createdAt failureReason"),
+  ]);
+  sendSuccess(res, { data: { order, invoice, payments } });
+});
 
-    res.status(201).json({
-      success: true,
-      message: "سفارش با موفقیت ثبت شد",
-      data: order
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "خطا در ثبت سفارش",
-      error: error.message
-    });
-  }
-};
+export const cancelMyOrder = asyncHandler(async (req, res) => {
+  const order = await orders.cancelOrder(req.params.id, { userId: req.user._id, reason: req.body.reason || "cancelled_by_customer" });
+  sendSuccess(res, { message: "سفارش لغو شد", data: order });
+});
 
-export const getMyOrders = async (req, res) => {
-  try {
-    const orders = await Order.find({ user: req.user._id }).sort({ createdAt: -1 });
-
-    res.status(200).json({
-      success: true,
-      data: orders
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "خطا در دریافت سفارش‌ها",
-      error: error.message
-    });
-  }
-};
-
-export const getMyOrderById = async (req, res) => {
-  try {
-    const order = await Order.findOne({
-      _id: req.params.id,
-      user: req.user._id
-    });
-
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: "سفارش پیدا نشد"
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      data: order
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "خطا در دریافت جزئیات سفارش",
-      error: error.message
-    });
-  }
-};
+export const payMyOrder = asyncHandler(async (req, res) => {
+  const data = await startPayment(req.user, req.params.id);
+  sendSuccess(res, { data });
+});

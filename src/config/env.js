@@ -22,6 +22,15 @@ if (isProd) {
   }
 }
 
+const num = (value, fallback) => (value === undefined || value === "" || Number.isNaN(Number(value)) ? fallback : Number(value));
+
+const gateway = env.PAYMENT_GATEWAY || (nodeEnv === "test" ? "fake" : "zarinpal");
+if (!["fake", "zarinpal"].includes(gateway)) throw new Error(`Unknown PAYMENT_GATEWAY "${gateway}"`);
+if (isProd && gateway === "fake") throw new Error("PAYMENT_GATEWAY=fake is not allowed in production");
+if (isProd && gateway === "zarinpal" && !env.ZARINPAL_MERCHANT_ID) {
+  throw new Error("ZARINPAL_MERCHANT_ID is required in production");
+}
+
 const config = {
   env: nodeEnv,
   isProd,
@@ -37,6 +46,26 @@ const config = {
     refreshSecret: env.JWT_REFRESH_SECRET,
     accessExpiresIn: env.JWT_ACCESS_EXPIRES_IN || "15m",
     refreshExpiresIn: env.JWT_REFRESH_EXPIRES_IN || "30d",
+  },
+  apiUrl: (env.API_URL || `http://localhost:${Number(env.PORT) || 3000}`).replace(/\/$/, ""),
+  pricing: {
+    shippingPrice: num(env.SHIPPING_PRICE, 0),
+    freeShippingThreshold: num(env.FREE_SHIPPING_THRESHOLD, 0), // 0 = never free
+    taxPercent: num(env.TAX_PERCENT, 0),
+  },
+  orders: {
+    paymentTtlMinutes: num(env.ORDER_PAYMENT_TTL_MINUTES, 30),
+    expireJobMinutes: 5,
+    requireVerifiedEmailForCheckout: env.REQUIRE_VERIFIED_EMAIL_FOR_CHECKOUT === "true",
+  },
+  payment: {
+    gateway,
+    // Prices in the database are in this unit. Zarinpal wants Rials.
+    priceUnit: env.PRICE_UNIT === "rial" ? "rial" : "toman",
+    zarinpal: {
+      merchantId: env.ZARINPAL_MERCHANT_ID || "",
+      sandbox: env.ZARINPAL_SANDBOX === "true",
+    },
   },
   auth: {
     maxLoginAttempts: 5,
