@@ -1,140 +1,68 @@
-import User from "../../models/user.model.js";
-import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
+import asyncHandler from "../../utils/asyncHandler.js";
+import { sendSuccess } from "../../utils/response.js";
+import * as auth from "../../services/auth.service.js";
 
-const generateToken = (id) => {
-  return jwt.sign(
-    { id },
-    process.env.JWT_SECRET,
-    { expiresIn: "30d" }
-  );
-};
+const roles = { roles: auth.CUSTOMER_ROLES };
 
-export const registerCustomer = async (req, res) => {
-  try {
-    const { name, email, password, phone } = req.body;
+export const registerCustomer = asyncHandler(async (req, res) => {
+  const data = await auth.register(req.body);
+  sendSuccess(res, {
+    status: 201,
+    message: "ثبت‌نام با موفقیت انجام شد؛ ایمیل تأیید برای شما ارسال شد",
+    data,
+  });
+});
 
-    const userExists = await User.findOne({ email });
+export const loginCustomer = asyncHandler(async (req, res) => {
+  const data = await auth.login(req.body, roles);
+  sendSuccess(res, { message: "ورود موفق", data });
+});
 
-    if (userExists) {
-      return res.status(400).json({
-        message: "کاربر قبلاً ثبت شده است"
-      });
-    }
+export const refreshCustomer = asyncHandler(async (req, res) => {
+  const data = await auth.refreshSession(req.body.refreshToken, roles);
+  sendSuccess(res, { data });
+});
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+export const logoutCustomer = asyncHandler(async (req, res) => {
+  await auth.logout(req.body.refreshToken);
+  sendSuccess(res, { message: "خروج با موفقیت انجام شد" });
+});
 
-    const customer = await User.create({
-      name,
-      email,
-      password: hashedPassword,
-      phone,
-      role: "customer"
-    });
+export const logoutAllCustomer = asyncHandler(async (req, res) => {
+  await auth.logoutAll(req.user._id);
+  sendSuccess(res, { message: "از همه دستگاه‌ها خارج شدید" });
+});
 
-    res.status(201).json({
-      message: "ثبت‌نام با موفقیت انجام شد",
-      data: {
-        _id: customer._id,
-        name: customer.name,
-        email: customer.email,
-        phone: customer.phone,
-        role: customer.role,
-        token: generateToken(customer._id)
-      }
-    });
+export const getCustomerProfile = asyncHandler(async (req, res) => {
+  sendSuccess(res, { data: req.user });
+});
 
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در ثبت‌نام",
-      error: error.message
-    });
-  }
-};
+export const updateCustomerProfile = asyncHandler(async (req, res) => {
+  const user = await auth.updateProfile(req.user, req.body);
+  sendSuccess(res, { message: "پروفایل بروزرسانی شد", data: user });
+});
 
-export const loginCustomer = async (req, res) => {
-  try {
-    const { email, password } = req.body;
+export const changeCustomerPassword = asyncHandler(async (req, res) => {
+  const data = await auth.changePassword(req.user._id, req.body.currentPassword, req.body.newPassword);
+  sendSuccess(res, { message: "رمز عبور تغییر کرد", data });
+});
 
-    const customer = await User.findOne({ email });
+export const verifyCustomerEmail = asyncHandler(async (req, res) => {
+  await auth.verifyEmail(req.body.token);
+  sendSuccess(res, { message: "ایمیل با موفقیت تأیید شد" });
+});
 
-    if (!customer) {
-      return res.status(400).json({
-        message: "ایمیل یا رمز عبور اشتباه است"
-      });
-    }
+export const resendCustomerVerification = asyncHandler(async (req, res) => {
+  await auth.resendVerification(req.user);
+  sendSuccess(res, { message: "ایمیل تأیید دوباره ارسال شد" });
+});
 
-    if (customer.role !== "customer") {
-      return res.status(403).json({
-        message: "دسترسی غیرمجاز"
-      });
-    }
+export const forgotCustomerPassword = asyncHandler(async (req, res) => {
+  await auth.forgotPassword(req.body.email);
+  sendSuccess(res, { message: "اگر ایمیل در سیستم موجود باشد، لینک بازیابی برای آن ارسال می‌شود" });
+});
 
-    const isMatch = await bcrypt.compare(
-      password,
-      customer.password
-    );
-
-    if (!isMatch) {
-      return res.status(400).json({
-        message: "ایمیل یا رمز عبور اشتباه است"
-      });
-    }
-
-    res.json({
-      message: "ورود موفق",
-      data: {
-        _id: customer._id,
-        name: customer.name,
-        email: customer.email,
-        phone: customer.phone,
-        role: customer.role,
-        token: generateToken(customer._id)
-      }
-    });
-
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در ورود",
-      error: error.message
-    });
-  }
-};
-
-export const getCustomerProfile = async (req, res) => {
-  try {
-    const customer = await User.findById(req.user._id)
-      .select("-password");
-
-    if (!customer) {
-      return res.status(404).json({
-        message: "کاربر پیدا نشد"
-      });
-    }
-
-    res.json({
-      message: "پروفایل کاربر",
-      data: customer
-    });
-
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در دریافت پروفایل",
-      error: error.message
-    });
-  }
-};
-
-export const logoutCustomer = async (req, res) => {
-  try {
-    res.status(200).json({
-      message: "خروج با موفقیت انجام شد"
-    });
-
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در خروج",
-      error: error.message
-    });
-  }
-};
+export const resetCustomerPassword = asyncHandler(async (req, res) => {
+  await auth.resetPassword(req.body.token, req.body.password);
+  sendSuccess(res, { message: "رمز عبور با موفقیت تغییر کرد؛ دوباره وارد شوید" });
+});

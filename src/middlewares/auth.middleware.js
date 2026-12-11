@@ -1,32 +1,38 @@
-import jwt from "jsonwebtoken";
 import User from "../models/user.model.js";
+import AppError from "../utils/AppError.js";
+import asyncHandler from "../utils/asyncHandler.js";
+import { verifyAccessToken } from "../utils/tokens.js";
 
-export const protect = async (req, res, next) => {
+export const ADMIN_ROLES = ["admin", "super_admin"];
+
+export const protect = asyncHandler(async (req, res, next) => {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith("Bearer ")) {
+    throw new AppError("احراز هویت انجام نشده است", 401);
+  }
+
+  let payload;
   try {
-    let token;
-
-    if (req.headers.authorization &&
-        req.headers.authorization.startsWith("Bearer")) {
-
-      token = req.headers.authorization.split(" ")[1];
-
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-      req.user = await User.findById(decoded.id).select("-password");
-
-      next();
-    } else {
-      res.status(401).json({ message: "Not authorized" });
-    }
-
-  } catch (error) {
-    res.status(401).json({ message: "Token failed" });
+    payload = verifyAccessToken(header.split(" ")[1]);
+  } catch {
+    throw new AppError("توکن نامعتبر یا منقضی شده است", 401);
   }
-};
-export const adminOnly = (req, res, next) => {
-  if (req.user && req.user.role === "admin") {
-    next();
-  } else {
-    res.status(403).json({ message: "Admin only" });
+
+  const user = await User.findById(payload.id);
+  if (!user || !user.isActive || (user.tokenVersion || 0) !== payload.tv) {
+    throw new AppError("توکن نامعتبر یا منقضی شده است", 401);
   }
-};
+
+  req.user = user;
+  next();
+});
+
+export const authorize =
+  (...roles) =>
+  (req, res, next) =>
+    req.user && roles.includes(req.user.role) ? next() : next(new AppError("دسترسی غیرمجاز", 403));
+
+export const adminOnly = authorize(...ADMIN_ROLES);
+
+export const requireVerifiedEmail = (req, res, next) =>
+  req.user?.emailVerified ? next() : next(new AppError("ابتدا ایمیل خود را تأیید کنید", 403));

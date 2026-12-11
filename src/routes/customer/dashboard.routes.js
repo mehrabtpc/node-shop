@@ -1,12 +1,10 @@
 import express from "express";
-import { protect, adminOnly } from "../../middlewares/auth.middleware.js";
+import { protect, authorize } from "../../middlewares/auth.middleware.js";
 
 const router = express.Router();
 
-export const customerDashboard = async (req, res) => {
-  res.json({ message: "i'm customer" });
-};
-
-router.get("/", protect, customerDashboard);
+router.get("/", protect, authorize("customer"), (req, res) => {
+  res.json({ success: true, message: "i'm customer" });
+});
 
 export default router;

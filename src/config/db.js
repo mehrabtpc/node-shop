@@ -1,6 +1,13 @@
 import mongoose from "mongoose";
-const dbUrl = "mongodb://localhost:27017/shopik";
- mongoose
-  .connect(dbUrl)
-  .then(() => console.log("Server Connected To DB Successfully"))
-  .catch((err) => console.log(err));
+import config from "./env.js";
+
+mongoose.set("strictQuery", true);
+
+export const connectDB = async (uri = config.mongoUri) => {
+  await mongoose.connect(uri);
+  console.log("Connected to MongoDB");
+};
+
+export const disconnectDB = async () => {
+  await mongoose.disconnect();
+};

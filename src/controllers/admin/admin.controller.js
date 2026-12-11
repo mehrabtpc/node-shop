@@ -1,213 +1,97 @@
 import User from "../../models/user.model.js";
-// import Role from "../../models/role.model.js";
-import bcrypt from "bcryptjs";
+import AppError from "../../utils/AppError.js";
+import asyncHandler from "../../utils/asyncHandler.js";
+import { sendSuccess } from "../../utils/response.js";
+import { escapeRegex, parsePagination } from "../../utils/helpers.js";
+import { ADMIN_ROLES } from "../../middlewares/auth.middleware.js";
 
-export const index = async (req, res) => {
-  try {
-    const { search, email, role, page = 1, limit = 10 } = req.query;
-
-    const filter = {
-      role: { $ne: "customer" }
-    };
-
-    if (search) {
-      filter.name = { $regex: search, $options: "i" };
-    }
-
-    if (email) {
-      filter.email = email;
-    }
-
-    const query = User.find(filter).populate("roles").populate("permissions");
-
-    if (role) {
-      query.where("roles").in([role]);
-    }
-
-    const skip = (Number(page) - 1) * Number(limit);
-    const total = await User.countDocuments(filter);
-    const admins = await query.skip(skip).limit(Number(limit));
-
-    res.json({
-      message: "لیست ادمین‌ها",
-      data: admins,
-      meta: {
-        total,
-        page: Number(page),
-        limit: Number(limit),
-        pages: Math.ceil(total / Number(limit))
-      }
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در دریافت لیست ادمین‌ها",
-      error: error.message
-    });
-  }
+const findAdmin = async (id) => {
+  const admin = await User.findOne({ _id: id, role: { $in: ADMIN_ROLES } });
+  if (!admin) throw new AppError("ادمین پیدا نشد", 404);
+  return admin;
 };
 
-export const store = async (req, res) => {
-  try {
-    const { name, email, password, phone, role } = req.body;
+const otherActiveSuperAdmins = (excludeId) =>
+  User.countDocuments({ role: "super_admin", isActive: true, _id: { $ne: excludeId } });
 
-    const existingAdmin = await User.findOne({ email });
-    if (existingAdmin) {
-      return res.status(400).json({
-        message: "این ایمیل قبلاً ثبت شده است"
-      });
-    }
+export const index = asyncHandler(async (req, res) => {
+  const { page, limit, skip } = parsePagination(req.query);
+  const filter = { role: { $in: ADMIN_ROLES } };
 
-    let assignedRole = null;
-
-    if (role) {
-      assignedRole = await Role.findById(role);
-      if (!assignedRole) {
-        return res.status(404).json({
-          message: "نقش پیدا نشد"
-        });
-      }
-    }
-
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    const admin = await User.create({
-      name,
-      email,
-      password: hashedPassword,
-      phone,
-      role: "admin",
-      roles: assignedRole ? [assignedRole._id] : []
-    });
-
-    const result = await User.findById(admin._id)
-      .select("-password")
-      .populate("roles")
-      .populate("permissions");
-
-    res.status(201).json({
-      message: "ادمین با موفقیت ایجاد شد",
-      data: result
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در ایجاد ادمین",
-      error: error.message
-    });
+  if (typeof req.query.role === "string" && ADMIN_ROLES.includes(req.query.role)) filter.role = req.query.role;
+  if (typeof req.query.email === "string") filter.email = req.query.email.trim().toLowerCase();
+  if (typeof req.query.search === "string" && req.query.search.trim()) {
+    filter.name = { $regex: escapeRegex(req.query.search.trim()), $options: "i" };
   }
-};
 
-export const show = async (req, res) => {
-  try {
-    const admin = await User.findById(req.params.id)
-      .select("-password")
-      .populate("roles")
-      .populate("permissions");
+  const [total, admins] = await Promise.all([
+    User.countDocuments(filter),
+    User.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+  ]);
 
-    if (!admin) {
-      return res.status(404).json({
-        message: "ادمین پیدا نشد"
-      });
-    }
+  res.json({
+    success: true,
+    message: "لیست ادمین‌ها",
+    data: admins,
+    meta: { total, page, limit, pages: Math.ceil(total / limit) },
+  });
+});
 
-    res.json({
-      message: "اطلاعات ادمین",
-      data: admin
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در دریافت اطلاعات ادمین",
-      error: error.message
-    });
+export const store = asyncHandler(async (req, res) => {
+  const { name, email, phone, password, role } = req.body;
+  if (await User.exists({ email })) throw new AppError("این ایمیل قبلاً ثبت شده است", 409);
+
+  const admin = await User.create({ name, email, phone, password, role, emailVerified: true });
+  sendSuccess(res, { status: 201, message: "ادمین با موفقیت ایجاد شد", data: admin });
+});
+
+export const show = asyncHandler(async (req, res) => {
+  sendSuccess(res, { data: await findAdmin(req.params.id) });
+});
+
+export const update = asyncHandler(async (req, res) => {
+  const admin = await findAdmin(req.params.id);
+  const { email, password, role, isActive, ...rest } = req.body;
+  const isSelf = admin._id.equals(req.user._id);
+
+  if (isSelf && ((role !== undefined && role !== admin.role) || isActive === false)) {
+    throw new AppError("نمی‌توانید نقش یا وضعیت حساب خودتان را تغییر دهید", 400);
   }
-};
 
-export const update = async (req, res) => {
-  try {
-    const { name, email, phone, password, role } = req.body;
-
-    const admin = await User.findById(req.params.id);
-
-    if (!admin) {
-      return res.status(404).json({
-        message: "ادمین پیدا نشد"
-      });
-    }
-
-    if (email && email !== admin.email) {
-      const existingAdmin = await User.findOne({ email });
-      if (existingAdmin) {
-        return res.status(400).json({
-          message: "این ایمیل قبلاً ثبت شده است"
-        });
-      }
-      admin.email = email;
-    }
-
-    if (name) admin.name = name;
-    if (phone) admin.phone = phone;
-
-    if (password) {
-      admin.password = await bcrypt.hash(password, 10);
-    }
-
-    if (role) {
-      const assignedRole = await Role.findById(role);
-      if (!assignedRole) {
-        return res.status(404).json({
-          message: "نقش پیدا نشد"
-        });
-      }
-      admin.roles = [assignedRole._id];
-    }
-
-    await admin.save();
-
-    const updatedAdmin = await User.findById(admin._id)
-      .select("-password")
-      .populate("roles")
-      .populate("permissions");
-
-    res.json({
-      message: "ادمین با موفقیت بروزرسانی شد",
-      data: updatedAdmin
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در بروزرسانی ادمین",
-      error: error.message
-    });
+  const losesSuperAdmin =
+    admin.role === "super_admin" &&
+    ((role !== undefined && role !== "super_admin") || isActive === false);
+  if (losesSuperAdmin && (await otherActiveSuperAdmins(admin._id)) === 0) {
+    throw new AppError("حداقل یک سوپر ادمین فعال باید باقی بماند", 400);
   }
-};
 
-export const destroy = async (req, res) => {
-  try {
-    const admin = await User.findById(req.params.id).populate("roles");
-
-    if (!admin) {
-      return res.status(404).json({
-        message: "ادمین پیدا نشد"
-      });
-    }
-
-    const hasSuperAdminRole = admin.roles?.some(
-      (item) => item.name === "super_admin"
-    );
-
-    if (hasSuperAdminRole) {
-      return res.status(403).json({
-        message: "شما مجاز به حذف سوپر ادمین نیستید"
-      });
-    }
-
-    await admin.deleteOne();
-
-    res.json({
-      message: "ادمین با موفقیت حذف شد"
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: "خطا در حذف ادمین",
-      error: error.message
-    });
+  if (email && email !== admin.email) {
+    if (await User.exists({ email, _id: { $ne: admin._id } })) throw new AppError("این ایمیل قبلاً ثبت شده است", 409);
+    admin.email = email;
   }
-};
+  Object.assign(admin, rest);
+  if (role !== undefined) admin.role = role;
+  if (isActive !== undefined) admin.isActive = isActive;
+
+  const revokeSessions = password !== undefined || isActive === false;
+  if (password !== undefined) {
+    admin.password = password;
+    admin.passwordChangedAt = new Date();
+  }
+  if (revokeSessions) {
+    admin.tokenVersion = (admin.tokenVersion || 0) + 1;
+    admin.refreshTokens = [];
+  }
+  await admin.save();
+
+  sendSuccess(res, { message: "ادمین با موفقیت بروزرسانی شد", data: admin });
+});
+
+export const destroy = asyncHandler(async (req, res) => {
+  const admin = await findAdmin(req.params.id);
+  if (admin._id.equals(req.user._id)) throw new AppError("نمی‌توانید حساب خودتان را حذف کنید", 400);
+  if (admin.role === "super_admin") throw new AppError("ابتدا نقش سوپر ادمین را تغییر دهید؛ حذف مستقیم مجاز نیست", 403);
+
+  await admin.deleteOne();
+  sendSuccess(res, { message: "ادمین با موفقیت حذف شد" });
+});
