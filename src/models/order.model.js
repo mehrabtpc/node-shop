@@ -10,6 +10,7 @@ const orderSchema = new mongoose.Schema(
     items: { type: [orderItemSchema], validate: (v) => v.length > 0 },
 
     shippingAddress: {
+      recipient: { type: String },
       address: { type: String, required: true },
       city: { type: String, required: true },
       postalCode: { type: String, required: true },

@@ -6,6 +6,7 @@ import asyncHandler from "../../utils/asyncHandler.js";
 import { sendSuccess } from "../../utils/response.js";
 import { parsePagination } from "../../utils/helpers.js";
 import * as orders from "../../services/order.service.js";
+import Address from "../../models/address.model.js";
 import { startPayment } from "../../services/payment.service.js";
 
 export const quoteOrder = asyncHandler(async (req, res) => {
@@ -14,7 +15,14 @@ export const quoteOrder = asyncHandler(async (req, res) => {
 });
 
 export const createOrder = asyncHandler(async (req, res) => {
-  const { order, invoice } = await orders.createOrder(req.user, req.body);
+  let { shippingAddress } = req.body;
+  if (req.body.addressId) {
+    const saved = await Address.findOne({ _id: req.body.addressId, user: req.user._id });
+    if (!saved) throw new AppError("آدرس پیدا نشد", 404);
+    const { recipient, address, city, postalCode, phone } = saved;
+    shippingAddress = { recipient, address, city, postalCode, phone };
+  }
+  const { order, invoice } = await orders.createOrder(req.user, { ...req.body, shippingAddress });
   sendSuccess(res, {
     status: 201,
     message: "سفارش با موفقیت ثبت شد",

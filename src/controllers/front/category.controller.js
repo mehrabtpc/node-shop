@@ -1,81 +1,38 @@
 import Category from "../../models/category.model.js";
-import Product from "../../models/product.model.js";
+import AppError from "../../utils/AppError.js";
+import asyncHandler from "../../utils/asyncHandler.js";
+import { sendSuccess, sendPaginated } from "../../utils/response.js";
+import { listProducts, getDescendantIds, getBreadcrumb, getCategoryTree } from "../../services/catalog.service.js";
+import { resolveListFilters } from "./product.controller.js";
 
-export const getCategories = async (req, res) => {
-  try {
-    const categories = await Category.find({ status: "active" }).sort({ name: 1 });
+export const getCategories = asyncHandler(async (req, res) => {
+  if (req.query.tree) return sendSuccess(res, { data: await getCategoryTree() });
+  const categories = await Category.find({ status: "active" }).sort({ name: 1 }).select("name slug parent image");
+  sendSuccess(res, { data: categories });
+});
 
-    res.status(200).json({
-      success: true,
-      data: categories
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "خطا در دریافت دسته‌بندی‌ها",
-      error: error.message
-    });
-  }
+const findActive = async (slug) => {
+  const category = await Category.findOne({ slug, status: "active" });
+  if (!category) throw new AppError("دسته‌بندی پیدا نشد", 404);
+  return category;
 };
 
-export const getCategoryBySlug = async (req, res) => {
-  try {
-    const category = await Category.findOne({
-      slug: req.params.slug,
-      status: "active"
-    });
+export const getCategoryBySlug = asyncHandler(async (req, res) => {
+  const category = await findActive(req.params.slug);
+  const [children, breadcrumb] = await Promise.all([
+    Category.find({ parent: category._id, status: "active" }).sort({ name: 1 }).select("name slug image"),
+    getBreadcrumb(category),
+  ]);
+  sendSuccess(res, { data: { ...category.toObject(), children, breadcrumb } });
+});
 
-    if (!category) {
-      return res.status(404).json({
-        success: false,
-        message: "دسته‌بندی پیدا نشد"
-      });
-    }
+// Products of a category include those of all its sub-categories; same filters/sorting as /products.
+export const getCategoryProducts = asyncHandler(async (req, res) => {
+  const category = await findActive(req.params.slug);
+  const { brand, ...rest } = req.query;
+  const { empty, filters } = await resolveListFilters({ brand, ...rest });
+  if (empty) return sendPaginated(res, [], { total: 0, page: req.query.page, limit: req.query.limit });
 
-    res.status(200).json({
-      success: true,
-      data: category
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "خطا در دریافت دسته‌بندی",
-      error: error.message
-    });
-  }
-};
-
-export const getCategoryProducts = async (req, res) => {
-  try {
-    const category = await Category.findOne({
-      slug: req.params.slug,
-      status: "active"
-    });
-
-    if (!category) {
-      return res.status(404).json({
-        success: false,
-        message: "دسته‌بندی پیدا نشد"
-      });
-    }
-
-    const products = await Product.find({
-      categories: category._id,
-      status: "available"
-    }).sort({ createdAt: -1 });
-
-    res.status(200).json({
-      success: true,
-      data: {
-        category,
-        products
-      }
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "خطا در دریافت محصولات دسته‌بندی",
-      error: error.message
-    });
-  }
-};
+  const { items, total, page, limit } = await listProducts({ ...filters, categoryIds: await getDescendantIds(category._id) });
+  sendPaginated(res, items, { total, page, limit });
+});

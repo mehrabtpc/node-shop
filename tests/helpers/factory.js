@@ -40,3 +40,40 @@ export const address = {
   postalCode: "1234567890",
   phone: "09121234567",
 };
+
+import Category from "../../src/models/category.model.js";
+import Brand from "../../src/models/brand.model.js";
+import Post from "../../src/models/post.model.js";
+import PostCategory from "../../src/models/postCategory.model.js";
+import Order from "../../src/models/order.model.js";
+
+let seq = 0;
+export const makeCategory = (overrides = {}) => {
+  seq += 1;
+  return Category.create({ name: `Category ${seq}`, slug: `category-${seq}-${Date.now()}`, ...overrides });
+};
+export const makeBrand = (overrides = {}) => {
+  seq += 1;
+  return Brand.create({ name: `Brand ${seq}`, slug: `brand-${seq}-${Date.now()}`, image: "b.jpg", ...overrides });
+};
+export const makePostCategory = (overrides = {}) => {
+  seq += 1;
+  return PostCategory.create({ name: `Topic ${seq}`, slug: `topic-${seq}-${Date.now()}`, ...overrides });
+};
+export const makePost = async (overrides = {}) => {
+  const author = overrides.author ?? (await makeUser({ role: "admin", name: "Sara Author" }));
+  const category = overrides.category ?? (await makePostCategory());
+  return Post.create({ title: "A post", content: "<p>Hello <b>world</b></p>", published: true, ...overrides, author: author._id ?? author, category: category._id ?? category });
+};
+
+/** Real purchase through the API, then mark it delivered (so the buyer may review). */
+export const buyProduct = async (token, product, { deliver = true } = {}) => {
+  await request(app).post("/api/front/cart").set({ Authorization: `Bearer ${token}` }).send({ productId: product.id, quantity: 1 });
+  const res = await request(app)
+    .post("/api/customer/orders")
+    .set({ Authorization: `Bearer ${token}` })
+    .send({ shippingAddress: address, paymentMethod: "cash" });
+  const order = res.body.data.order;
+  if (deliver) await Order.updateOne({ _id: order._id }, { status: "delivered", isPaid: true });
+  return order;
+};

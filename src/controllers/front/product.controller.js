@@ -1,127 +1,98 @@
 import Product from "../../models/product.model.js";
 import Category from "../../models/category.model.js";
+import Brand from "../../models/brand.model.js";
+import Review from "../../models/review.model.js";
+import AppError from "../../utils/AppError.js";
+import asyncHandler from "../../utils/asyncHandler.js";
+import { sendSuccess, sendPaginated } from "../../utils/response.js";
+import { escapeRegex } from "../../utils/helpers.js";
+import { listProducts, presentProduct, getDescendantIds } from "../../services/catalog.service.js";
 
-export const getProducts = async (req, res) => {
-  try {
-    const {
-      category,
-      search,
-      minPrice,
-      maxPrice,
-      page = 1,
-      limit = 12
-    } = req.query;
-
-    const query = {
-      status: "available"
-    };
-
-    if (search) {
-      query.$text = { $search: search };
-    }
-
-    if (minPrice || maxPrice) {
-      query.base_price = {};
-      if (minPrice) query.base_price.$gte = Number(minPrice);
-      if (maxPrice) query.base_price.$lte = Number(maxPrice);
-    }
-
-    if (category) {
-      const foundCategory = await Category.findOne({ slug: category, status: "active" });
-      if (foundCategory) {
-        query.categories = foundCategory._id;
-      }
-    }
-
-    const skip = (Number(page) - 1) * Number(limit);
-
-    const products = await Product.find(query)
-      .populate("categories", "name slug")
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(Number(limit));
-
-    const total = await Product.countDocuments(query);
-
-    res.status(200).json({
-      success: true,
-      data: products,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit),
-        pages: Math.ceil(total / Number(limit))
-      }
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "خطا در دریافت محصولات",
-      error: error.message
-    });
+/** Resolves `category` / `brand` slugs from the query. Unknown slug => empty result, not "everything". */
+export const resolveListFilters = async ({ category, brand, ...rest }) => {
+  const filters = { ...rest };
+  if (category) {
+    const found = await Category.findOne({ slug: category, status: "active" }).select("_id");
+    if (!found) return { empty: true };
+    filters.categoryIds = await getDescendantIds(found._id);
   }
+  if (brand) {
+    const found = await Brand.findOne({ slug: brand, status: "active" }).select("_id");
+    if (!found) return { empty: true };
+    filters.brandId = found._id;
+  }
+  return { filters };
 };
 
-export const getProductBySlug = async (req, res) => {
-  try {
-    const product = await Product.findOne({
-      slug: req.params.slug,
-      status: "available"
-    })
-      .populate("categories", "name slug")
-      .populate("brand", "name");
+export const getProducts = asyncHandler(async (req, res) => {
+  const { empty, filters } = await resolveListFilters(req.query);
+  if (empty) return sendPaginated(res, [], { total: 0, page: req.query.page, limit: req.query.limit });
 
-    if (!product) {
-      return res.status(404).json({
-        success: false,
-        message: "محصول پیدا نشد"
-      });
-    }
+  const { items, total, page, limit } = await listProducts(filters);
+  sendPaginated(res, items, { total, page, limit });
+});
 
-    res.status(200).json({
-      success: true,
-      data: product
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "خطا در دریافت محصول",
-      error: error.message
-    });
-  }
+export const suggestProducts = asyncHandler(async (req, res) => {
+  const rx = new RegExp(escapeRegex(req.query.q), "i");
+  const products = await Product.find({ status: "available", name: rx }).sort({ sold_count: -1 }).limit(6);
+  sendSuccess(res, {
+    data: products.map((p) => {
+      const { _id, name, slug, main_image, finalPrice } = presentProduct(p);
+      return { _id, name, slug, main_image, finalPrice };
+    }),
+  });
+});
+
+const findBySlug = async (slug) => {
+  const product = await Product.findOne({ slug, status: "available" })
+    .populate("categories", "name slug")
+    .populate("brand", "name slug image");
+  if (!product) throw new AppError("محصول پیدا نشد", 404);
+  return product;
 };
 
-export const getRelatedProducts = async (req, res) => {
-  try {
-    const product = await Product.findOne({
-      slug: req.params.slug,
-      status: "available"
-    });
+export const getProductBySlug = asyncHandler(async (req, res) => {
+  sendSuccess(res, { data: presentProduct(await findBySlug(req.params.slug), { detail: true }) });
+});
 
-    if (!product) {
-      return res.status(404).json({
-        success: false,
-        message: "محصول پیدا نشد"
-      });
-    }
+export const getRelatedProducts = asyncHandler(async (req, res) => {
+  const product = await Product.findOne({ slug: req.params.slug, status: "available" }).select("categories");
+  if (!product) throw new AppError("محصول پیدا نشد", 404);
+  if (!product.categories.length) return sendSuccess(res, { data: [] });
 
-    const relatedProducts = await Product.find({
-      _id: { $ne: product._id },
-      categories: { $in: product.categories },
-      status: "available"
-    })
-      .limit(8)
-      .sort({ rating: -1 });
+  const { items } = await listProducts({ categoryIds: product.categories, excludeId: product._id, inStock: true, sort: "popular", limit: 8 });
+  sendSuccess(res, { data: items });
+});
 
-    res.status(200).json({
-      success: true,
-      data: relatedProducts
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "خطا در دریافت محصولات مشابه",
-      error: error.message
-    });
-  }
-};
+export const getProductReviews = asyncHandler(async (req, res) => {
+  const product = await Product.findOne({ slug: req.params.slug, status: "available" }).select("_id rating num_reviews");
+  if (!product) throw new AppError("محصول پیدا نشد", 404);
+
+  const { page, limit } = req.query;
+  const filter = { product: product._id, status: "approved" };
+  const [reviews, total, dist] = await Promise.all([
+    Review.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).populate("user", "name"),
+    Review.countDocuments(filter),
+    Review.aggregate([{ $match: filter }, { $group: { _id: "$rating", n: { $sum: 1 } } }]),
+  ]);
+
+  const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const d of dist) distribution[d._id] = d.n;
+
+  res.json({
+    success: true,
+    data: {
+      summary: { average: product.rating, count: product.num_reviews, distribution },
+      reviews: reviews.map((r) => ({
+        _id: r._id,
+        rating: r.rating,
+        title: r.title,
+        comment: r.comment,
+        verifiedPurchase: r.verifiedPurchase,
+        userName: (r.user?.name ?? "").split(" ")[0] || "کاربر",
+        createdAt: r.createdAt,
+      })),
+    },
+    meta: { total, page, limit, pages: Math.ceil(total / limit) },
+  });
+});

@@ -8,6 +8,7 @@ export const addToCartSchema = z.object({ productId: objectId, quantity: quantit
 export const updateCartItemSchema = z.object({ quantity });
 
 const shippingAddress = z.object({
+  recipient: z.string().trim().min(2, "نام گیرنده نامعتبر است").max(100).optional(),
   address: z.string({ required_error: "آدرس الزامی است" }).trim().min(5, "آدرس خیلی کوتاه است").max(300),
   city: z.string({ required_error: "شهر الزامی است" }).trim().min(2, "شهر نامعتبر است").max(100),
   postalCode: z
@@ -23,11 +24,17 @@ const shippingAddress = z.object({
 const couponCode = z.string().trim().min(1).max(50).optional();
 
 export const quoteSchema = z.object({ couponCode });
-export const checkoutSchema = z.object({
-  shippingAddress,
-  paymentMethod: z.enum(["online", "cash"], { invalid_type_error: "روش پرداخت نامعتبر است" }).default("online"),
-  couponCode,
-});
+export const checkoutSchema = z
+  .object({
+    shippingAddress: shippingAddress.optional(),
+    addressId: objectId.optional(), // a saved address instead of an inline one
+    paymentMethod: z.enum(["online", "cash"], { invalid_type_error: "روش پرداخت نامعتبر است" }).default("online"),
+    couponCode,
+  })
+  .refine((v) => Boolean(v.shippingAddress) !== Boolean(v.addressId), {
+    message: "یا آدرس را کامل ارسال کنید یا شناسه‌ی یک آدرس ذخیره‌شده را",
+    path: ["shippingAddress"],
+  });
 
 export const cancelSchema = z.object({ reason: z.string().trim().max(300).optional() });
 

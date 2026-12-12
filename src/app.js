@@ -24,6 +24,14 @@ import adminStoryRoutes from "./routes/admin/story.routes.js";
 import adminOrderRoutes from "./routes/admin/order.routes.js";
 import adminCouponRoutes from "./routes/admin/coupon.routes.js";
 import paymentRoutes from "./routes/payment.routes.js";
+import frontBrandRoutes from "./routes/front/brand.routes.js";
+import frontHomeRoutes from "./routes/front/home.routes.js";
+import frontPostRoutes from "./routes/front/post.routes.js";
+import customerAddressRoutes from "./routes/customer/address.routes.js";
+import customerWishlistRoutes from "./routes/customer/wishlist.routes.js";
+import customerReviewRoutes from "./routes/customer/review.routes.js";
+import customerPostRoutes from "./routes/customer/posts.routes.js";
+import { reviewRoutes as adminReviewRoutes, commentRoutes as adminCommentRoutes } from "./routes/admin/moderation.routes.js";
 
 const app = express();
 
@@ -40,6 +48,13 @@ app.get("/health", (req, res) => res.json({ success: true, status: "ok" }));
 app.use("/api/customer/users", customerUserRoutes);
 app.use("/api/customer/orders", customerOrderRoutes);
 app.use("/api/customer/dashboard", customerDashboard);
+app.use("/api/customer/addresses", customerAddressRoutes);
+app.use("/api/customer/wishlist", customerWishlistRoutes);
+app.use("/api/customer/reviews", customerReviewRoutes);
+app.use("/api/customer/posts", customerPostRoutes);
+app.use("/api/front/home", frontHomeRoutes);
+app.use("/api/front/brands", frontBrandRoutes);
+app.use("/api/front/posts", frontPostRoutes);
 app.use("/api/front/categories", frontCategoryRoutes);
 app.use("/api/front/products", frontProductRoutes);
 app.use("/api/front/cart", frontCartRoutes);
@@ -54,6 +69,8 @@ app.use("/api/admin/banners", adminBannerRoutes);
 app.use("/api/admin/stories", adminStoryRoutes);
 app.use("/api/admin/orders", adminOrderRoutes);
 app.use("/api/admin/coupons", adminCouponRoutes);
+app.use("/api/admin/reviews", adminReviewRoutes);
+app.use("/api/admin/post-comments", adminCommentRoutes);
 app.use("/api/payments", paymentRoutes);
 
 app.use(notFound);
